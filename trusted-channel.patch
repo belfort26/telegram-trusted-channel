@@ -1,0 +1,600 @@
+diff --git a/src/api/types/chats.ts b/src/api/types/chats.ts
+index 6a5c186..d72949c 100644
+--- a/src/api/types/chats.ts
++++ b/src/api/types/chats.ts
+@@ -10,6 +10,7 @@ import type {
+   ApiProfileTab,
+   ApiSendAsPeerId,
+   ApiShareTheme,
++  ApiTrustedInfo,
+   ApiTypePeerColor,
+ } from './peers';
+ import type { ApiInputRichMessage } from './richMessage';
+@@ -55,6 +56,7 @@ export interface ApiChat {
+   isSupport?: true;
+   isProtected?: boolean;
+   fakeType?: ApiFakeType;
++  isTrusted?: true;
+   color?: ApiTypePeerColor;
+   profileColor?: ApiTypePeerColor;
+   emojiStatus?: ApiEmojiStatusType;
+@@ -194,6 +196,7 @@ export interface ApiChatFullInfo {
+   boostsApplied?: number;
+   boostsToUnrestrict?: number;
+   botVerification?: ApiBotVerification;
++  trustedInfo?: ApiTrustedInfo;
+   mainTab?: ApiProfileTab;
+   guardBotId?: string;
+   shareTheme?: ApiShareTheme;
+diff --git a/src/api/types/peers.ts b/src/api/types/peers.ts
+index bd9dae4..d378a6a 100644
+--- a/src/api/types/peers.ts
++++ b/src/api/types/peers.ts
+@@ -18,6 +18,13 @@ export interface ApiBotVerification {
+   description: string;
+ }
+ 
++export type ApiTrustedCheckType = 'channelAge' | 'originalContent' | 'noGambling' | 'realSubscribers' | 'sameOwner';
++
++export interface ApiTrustedInfo {
++  checkDate: number;
++  passedChecks: ApiTrustedCheckType[];
++}
++
+ export type ApiEmojiStatusType = ApiEmojiStatus | ApiEmojiStatusCollectible;
+ 
+ export interface ApiEmojiStatus {
+diff --git a/src/assets/localization/fallback.strings b/src/assets/localization/fallback.strings
+index fa01d35..a8bda82 100644
+--- a/src/assets/localization/fallback.strings
++++ b/src/assets/localization/fallback.strings
+@@ -5288,3 +5288,20 @@
+ "AdsInfoNewsLaunchTitle" = "Easy to Launch";
+ "AdsInfoNewsLaunchText" = "Anyone can launch ads — even with minimal budgets.";
+ "AdsInfoNewsLaunchButton" = "Launch Your Ad";
++"TrustedChannelTitle" = "Trusted Channel";
++"TrustedChannelRowSubtitle" = "See what was checked";
++"TrustedChannelDescription" = "Telegram checked that **{channel}** plays fair with its readers.";
++"TrustedChannelCheckDate" = "Last check: {date}";
++"TrustedCheckChannelAgeTitle" = "Over a year old";
++"TrustedCheckChannelAgeText" = "The channel has been active for more than 12 months.";
++"TrustedCheckOriginalContentTitle" = "Original content";
++"TrustedCheckOriginalContentText" = "Posts are written by the author, not copied from others.";
++"TrustedCheckNoGamblingTitle" = "No gambling ads";
++"TrustedCheckNoGamblingText" = "The channel doesn't promote casinos or betting.";
++"TrustedCheckRealSubscribersTitle" = "Real subscribers";
++"TrustedCheckRealSubscribersText" = "No signs of fake or purchased audience.";
++"TrustedCheckSameOwnerTitle" = "Same owner";
++"TrustedCheckSameOwnerText" = "Ownership hasn't changed since the last check.";
++"TrustedChannelRevokeNote" = "The badge is removed if the channel breaks these rules or changes its owner.";
++"TrustedChannelReport" = "Report a Violation";
++"TrustedChannelReportText" = "Tell Telegram that **{channel}** breaks the Trusted Channel rules?";
+diff --git a/src/bundles/extra.ts b/src/bundles/extra.ts
+index 6bbb923..ce296d4 100644
+--- a/src/bundles/extra.ts
++++ b/src/bundles/extra.ts
+@@ -28,6 +28,7 @@ export { default as ChatInviteModal } from '../components/modals/chatInvite/Chat
+ export { default as PasskeyModal } from '../components/modals/passkey/PasskeyModal';
+ export { default as BirthdaySetupModal } from '../components/modals/birthday/BirthdaySetupModal';
+ 
++export { default as TrustedChannelModal } from '../components/modals/trustedChannel/TrustedChannelModal';
+ export { default as AboutAdsModal } from '../components/modals/aboutAds/AboutAdsModal';
+ export { default as AboutMonetizationModal } from '../components/common/AboutMonetizationModal';
+ export { default as VerificationMonetizationModal } from '../components/common/VerificationMonetizationModal';
+diff --git a/src/components/common/FullNameTitle.tsx b/src/components/common/FullNameTitle.tsx
+index 32ad506..3597022 100644
+--- a/src/components/common/FullNameTitle.tsx
++++ b/src/components/common/FullNameTitle.tsx
+@@ -31,6 +31,7 @@ import CustomEmoji from './CustomEmoji';
+ import FakeIcon from './FakeIcon';
+ import GiftEffectWrapper from './gift/GiftEffectWrapper';
+ import StarIcon from './icons/StarIcon';
++import TrustedIcon from './TrustedIcon';
+ import VerifiedIcon from './VerifiedIcon';
+ 
+ import styles from './FullNameTitle.module.scss';
+@@ -88,6 +89,7 @@ const FullNameTitle = ({
+   const fakeType = peer.fakeType || (isSpam ? 'spam' : undefined);
+   const customPeer = 'isCustomPeer' in peer ? peer : undefined;
+   const isUser = realPeer && isApiPeerUser(realPeer);
++  const isTrusted = realPeer && !isApiPeerUser(realPeer) && realPeer.isTrusted;
+   const title = realPeer && (isUser ? getUserFullName(lang, realPeer) : getChatTitle(lang, realPeer));
+   const isPremium = (isUser && realPeer.isPremium) || customPeer?.isPremium;
+   const canShowEmojiStatus = withEmojiStatus && !isSavedMessages;
+@@ -158,6 +160,7 @@ const FullNameTitle = ({
+       {!iconElement && peer && (
+         <>
+           {!noVerified && peer?.isVerified && <VerifiedIcon />}
++          {!noVerified && isTrusted && !fakeType && <TrustedIcon />}
+           {!noFake && fakeType && <FakeIcon fakeType={fakeType} />}
+           {canShowEmojiStatus && emojiStatus && (
+             <Transition
+diff --git a/src/components/common/TrustedIcon.module.scss b/src/components/common/TrustedIcon.module.scss
+new file mode 100644
+index 0000000..b70c9ef
+--- /dev/null
++++ b/src/components/common/TrustedIcon.module.scss
+@@ -0,0 +1,18 @@
++.root {
++  display: inline-block;
++  flex-shrink: 0;
++  width: 1.25em;
++  height: 1.25em;
++}
++
++.shield {
++  fill: var(--color-green-darker);
++}
++
++.check {
++  fill: none;
++  stroke: var(--color-white);
++  stroke-linecap: round;
++  stroke-linejoin: round;
++  stroke-width: 2.2;
++}
+diff --git a/src/components/common/TrustedIcon.tsx b/src/components/common/TrustedIcon.tsx
+new file mode 100644
+index 0000000..7603ab2
+--- /dev/null
++++ b/src/components/common/TrustedIcon.tsx
+@@ -0,0 +1,30 @@
++import buildClassName from '../../util/buildClassName';
++
++import useLang from '../../hooks/useLang';
++
++import styles from './TrustedIcon.module.scss';
++
++type OwnProps = {
++  className?: string;
++};
++
++const TrustedIcon = ({ className }: OwnProps) => {
++  const lang = useLang();
++
++  return (
++    <svg
++      className={buildClassName(styles.root, className)}
++      viewBox="0 0 24 24"
++      role="img"
++      aria-label={lang('TrustedChannelTitle')}
++    >
++      <path
++        className={styles.shield}
++        d="M12 1.5 20.5 4.6V11.5C20.5 16.8 17 20.8 12 22.6 7 20.8 3.5 16.8 3.5 11.5V4.6Z"
++      />
++      <path className={styles.check} d="M7.9 12.1 10.8 15 16.2 9.2" />
++    </svg>
++  );
++};
++
++export default TrustedIcon;
+diff --git a/src/components/common/profile/ChatExtra.module.scss b/src/components/common/profile/ChatExtra.module.scss
+index 3e70a69..1734e19 100644
+--- a/src/components/common/profile/ChatExtra.module.scss
++++ b/src/components/common/profile/ChatExtra.module.scss
+@@ -66,6 +66,12 @@
+   vertical-align: -0.125rem;
+ }
+ 
++.trustedIcon {
++  width: 1.75rem;
++  height: 1.75rem;
++  margin-inline: -0.125rem 0.9375rem;
++}
++
+ .botVerificationIcon {
+   --custom-emoji-size: 1rem;
+ 
+diff --git a/src/components/common/profile/ChatExtra.tsx b/src/components/common/profile/ChatExtra.tsx
+index c26673f..3016dab 100644
+--- a/src/components/common/profile/ChatExtra.tsx
++++ b/src/components/common/profile/ChatExtra.tsx
+@@ -7,6 +7,7 @@ import type {
+   ApiBotVerification,
+   ApiChat,
+   ApiCountryCode,
++  ApiTrustedInfo,
+   ApiUser,
+   ApiUserFullInfo,
+   ApiUsername,
+@@ -73,6 +74,7 @@ import CustomEmoji from '../CustomEmoji';
+ import Icon from '../icons/Icon';
+ import QrIcon from '../icons/QrIcon';
+ import SafeLink from '../SafeLink';
++import TrustedIcon from '../TrustedIcon';
+ import BusinessHours from './BusinessHours';
+ import UserBirthday from './UserBirthday';
+ 
+@@ -104,6 +106,7 @@ type StateProps = {
+   isBotCanManageEmojiStatus?: boolean;
+   botAppPermissions?: BotAppPermissions;
+   botVerification?: ApiBotVerification;
++  trustedInfo?: ApiTrustedInfo;
+   botManager?: ApiUser;
+   botInviter?: ApiUser;
+   botInviteOwner?: ApiUser;
+@@ -139,6 +142,7 @@ const ChatExtra = ({
+   isBotCanManageEmojiStatus,
+   botAppPermissions,
+   botVerification,
++  trustedInfo,
+   botManager,
+   botInviter,
+   botInviteOwner,
+@@ -150,6 +154,7 @@ const ChatExtra = ({
+ }: OwnProps & StateProps) => {
+   const {
+     showNotification,
++    openTrustedChannelModal,
+     updateChatMutedState,
+     updateTopicMutedState,
+     loadPeerStories,
+@@ -332,6 +337,10 @@ const ChatExtra = ({
+     copy(formatUsername(username.username, isChat), isChat ? 'LinkCopied' : 'UsernameCopied');
+   });
+ 
++  const handleOpenTrustedInfo = useLastCallback(() => {
++    openTrustedChannelModal({ chatId: chat!.id });
++  });
++
+   const handleOpenSubscribers = useLastCallback(() => {
+     requestNextManagementScreen({ screen: ManagementScreens.ChannelSubscribers });
+   });
+@@ -745,6 +754,20 @@ const ChatExtra = ({
+             <span>{lang('BotInviteToBot')}</span>
+           </ListItem>
+         )}
++        {trustedInfo && chat && !isTopicInfo && (
++          <ListItem
++            leftElement={<TrustedIcon className={styles.trustedIcon} />}
++            narrow
++            multiline
++            ripple
++            className={styles.trusted}
++            onClick={handleOpenTrustedInfo}
++            style={createVtnStyle('trusted')}
++          >
++            <div className="title">{lang('TrustedChannelTitle')}</div>
++            <span className="subtitle">{lang('TrustedChannelRowSubtitle')}</span>
++          </ListItem>
++        )}
+         {botVerification && (
+           <div className={styles.botVerificationSection} style={createVtnStyle('botVerification')}>
+             <CustomEmoji
+@@ -869,6 +892,7 @@ export default memo(withGlobal<OwnProps>(
+       hasMainMiniApp,
+       isBotCanManageEmojiStatus: userFullInfo?.isBotCanManageEmojiStatus,
+       botVerification,
++      trustedInfo: chatFullInfo?.trustedInfo,
+       botManager,
+       botInviter,
+       botInviteOwner,
+diff --git a/src/components/modals/ModalContainer.tsx b/src/components/modals/ModalContainer.tsx
+index ba37e6e..1f06604 100644
+--- a/src/components/modals/ModalContainer.tsx
++++ b/src/components/modals/ModalContainer.tsx
+@@ -100,6 +100,7 @@ import StealthModeModal from './storyStealthMode/StealthModeModal.async';
+ import SuggestedPostApprovalModal from './suggestedPostApproval/SuggestedPostApprovalModal.async';
+ import SuggestedStatusModal from './suggestedStatus/SuggestedStatusModal.async';
+ import SuggestMessageModal from './suggestMessage/SuggestMessageModal.async';
++import TrustedChannelModal from './trustedChannel/TrustedChannelModal.async';
+ import TwoFaCheckModal from './twoFaCheck/TwoFaCheckModal.async';
+ import UrlAuthModal from './urlAuth/UrlAuthModal.async';
+ import WalletCardModal from './wallet/WalletCardModal.async';
+@@ -148,6 +149,7 @@ type ModalKey = keyof Pick<TabState,
+   'emojiStatusAccessModal' |
+   'locationAccessModal' |
+   'aboutAdsModal' |
++  'trustedChannelModal' |
+   'giftPreviewModal' |
+   'giftUpgradeModal' |
+   'giftCraftModal' |
+@@ -299,6 +301,7 @@ const LEGACY_MODALS: LegacyModalRegistry = {
+   emojiStatusAccessModal: EmojiStatusAccessModal,
+   locationAccessModal: LocationAccessModal,
+   aboutAdsModal: AboutAdsModal,
++  trustedChannelModal: TrustedChannelModal,
+   giftPreviewModal: GiftPreviewModal,
+   giftUpgradeModal: GiftUpgradeModal,
+   giftCraftModal: GiftCraftModal,
+diff --git a/src/components/modals/trustedChannel/TrustedChannelModal.async.tsx b/src/components/modals/trustedChannel/TrustedChannelModal.async.tsx
+new file mode 100644
+index 0000000..1162d27
+--- /dev/null
++++ b/src/components/modals/trustedChannel/TrustedChannelModal.async.tsx
+@@ -0,0 +1,14 @@
++import type { OwnProps } from './TrustedChannelModal';
++
++import { Bundles } from '../../../util/moduleLoader';
++
++import useModuleLoader from '../../../hooks/useModuleLoader';
++
++const TrustedChannelModalAsync = (props: OwnProps) => {
++  const { modal } = props;
++  const TrustedChannelModal = useModuleLoader(Bundles.Extra, 'TrustedChannelModal', !modal);
++
++  return TrustedChannelModal ? <TrustedChannelModal {...props} /> : undefined;
++};
++
++export default TrustedChannelModalAsync;
+diff --git a/src/components/modals/trustedChannel/TrustedChannelModal.module.scss b/src/components/modals/trustedChannel/TrustedChannelModal.module.scss
+new file mode 100644
+index 0000000..ec0c200
+--- /dev/null
++++ b/src/components/modals/trustedChannel/TrustedChannelModal.module.scss
+@@ -0,0 +1,22 @@
++.icon {
++  width: 5.5rem;
++  height: 5.5rem;
++}
++
++.title {
++  margin-bottom: 0;
++  text-align: center;
++}
++
++.description,
++.note {
++  margin-bottom: 0;
++  text-align: center;
++  text-wrap: balance;
++}
++
++.date,
++.note {
++  font-size: 0.875rem;
++  color: var(--color-text-secondary);
++}
+diff --git a/src/components/modals/trustedChannel/TrustedChannelModal.tsx b/src/components/modals/trustedChannel/TrustedChannelModal.tsx
+new file mode 100644
+index 0000000..d0e32ab
+--- /dev/null
++++ b/src/components/modals/trustedChannel/TrustedChannelModal.tsx
+@@ -0,0 +1,127 @@
++import { memo, useMemo } from '../../../lib/teact/teact';
++import { getActions, withGlobal } from '../../../global';
++
++import type { ApiChat, ApiTrustedCheckType, ApiTrustedInfo } from '../../../api/types';
++import type { TabState } from '../../../global/types';
++import type { IconName } from '../../../types/icons';
++import type { RegularLangKey } from '../../../types/language';
++import type { TableAboutData } from '../common/TableAboutModal';
++
++import { getChatTitle } from '../../../global/helpers';
++import { selectChat, selectChatFullInfo } from '../../../global/selectors';
++import { formatCalendarDate, secondsToDate } from '../../../util/localization/dateFormat';
++
++import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
++import useFlag from '../../../hooks/useFlag';
++import useLang from '../../../hooks/useLang';
++import useLastCallback from '../../../hooks/useLastCallback';
++
++import TrustedIcon from '../../common/TrustedIcon';
++import Button from '../../ui/Button';
++import ConfirmDialog from '../../ui/ConfirmDialog';
++import TableAboutModal from '../common/TableAboutModal';
++
++import styles from './TrustedChannelModal.module.scss';
++
++export type OwnProps = {
++  modal: TabState['trustedChannelModal'];
++};
++
++type StateProps = {
++  chat?: ApiChat;
++  trustedInfo?: ApiTrustedInfo;
++};
++
++const REPORT_DESCRIPTION = 'Trusted Channel rules violation';
++
++const CHECKS: Record<ApiTrustedCheckType, [IconName, RegularLangKey, RegularLangKey]> = {
++  channelAge: ['calendar', 'TrustedCheckChannelAgeTitle', 'TrustedCheckChannelAgeText'],
++  originalContent: ['edit', 'TrustedCheckOriginalContentTitle', 'TrustedCheckOriginalContentText'],
++  noGambling: ['hand-stop', 'TrustedCheckNoGamblingTitle', 'TrustedCheckNoGamblingText'],
++  realSubscribers: ['group', 'TrustedCheckRealSubscribersTitle', 'TrustedCheckRealSubscribersText'],
++  sameOwner: ['key', 'TrustedCheckSameOwnerTitle', 'TrustedCheckSameOwnerText'],
++};
++
++const TrustedChannelModal = ({ modal, chat, trustedInfo }: OwnProps & StateProps) => {
++  const { closeTrustedChannelModal, reportPeer } = getActions();
++
++  const lang = useLang();
++
++  const [isReportDialogOpen, openReportDialog, closeReportDialog] = useFlag();
++
++  const renderingChat = useCurrentOrPrev(chat, true);
++  const renderingInfo = useCurrentOrPrev(trustedInfo, true);
++
++  const listItemData = useMemo(() => renderingInfo?.passedChecks.map((type) => {
++    const [icon, titleKey, textKey] = CHECKS[type];
++    return [icon, lang(titleKey), lang(textKey)];
++  }) satisfies TableAboutData | undefined, [lang, renderingInfo]);
++
++  const handleClose = useLastCallback(() => {
++    closeTrustedChannelModal();
++  });
++
++  const handleReport = useLastCallback(() => {
++    reportPeer({ chatId: modal!.chatId, reason: 'other', description: REPORT_DESCRIPTION });
++    closeReportDialog();
++    closeTrustedChannelModal();
++  });
++
++  if (!renderingChat || !renderingInfo) return undefined;
++
++  const channel = getChatTitle(lang, renderingChat);
++
++  return (
++    <>
++      <TableAboutModal
++        isOpen={Boolean(modal && trustedInfo)}
++        listItemData={listItemData}
++        header={(
++          <>
++            <TrustedIcon className={styles.icon} />
++            <h3 className={styles.title}>{lang('TrustedChannelTitle')}</h3>
++            <p className={styles.description}>
++              {lang('TrustedChannelDescription', { channel }, { withNodes: true, withMarkdown: true })}
++            </p>
++            <span className={styles.date}>
++              {lang('TrustedChannelCheckDate', {
++                date: formatCalendarDate(lang, secondsToDate(renderingInfo.checkDate)),
++              })}
++            </span>
++          </>
++        )}
++        footer={(
++          <>
++            <p className={styles.note}>{lang('TrustedChannelRevokeNote')}</p>
++            <Button isText color="danger" onClick={openReportDialog}>{lang('TrustedChannelReport')}</Button>
++          </>
++        )}
++        buttonText={lang('ButtonUnderstood')}
++        withSeparator
++        onClose={handleClose}
++      />
++      <ConfirmDialog
++        isOpen={isReportDialogOpen}
++        title={lang('TrustedChannelReport')}
++        confirmLabel={lang('ReportSend')}
++        confirmIsDestructive
++        confirmHandler={handleReport}
++        onClose={closeReportDialog}
++      >
++        {lang('TrustedChannelReportText', { channel }, { withNodes: true, withMarkdown: true })}
++      </ConfirmDialog>
++    </>
++  );
++};
++
++export default memo(withGlobal<OwnProps>(
++  (global, { modal }): Complete<StateProps> => {
++    const chat = modal && selectChat(global, modal.chatId);
++    const trustedInfo = modal && selectChatFullInfo(global, modal.chatId)?.trustedInfo;
++
++    return {
++      chat,
++      trustedInfo,
++    };
++  },
++)(TrustedChannelModal));
+diff --git a/src/global/actions/ui/messages.ts b/src/global/actions/ui/messages.ts
+index 870011e..80d60cb 100644
+--- a/src/global/actions/ui/messages.ts
++++ b/src/global/actions/ui/messages.ts
+@@ -1261,6 +1261,22 @@ addActionHandler('closeDeleteMessageModal', (global, actions, payload): ActionRe
+   }, tabId);
+ });
+ 
++addActionHandler('openTrustedChannelModal', (global, actions, payload): ActionReturnType => {
++  const { chatId, tabId = getCurrentTabId() } = payload;
++
++  return updateTabState(global, {
++    trustedChannelModal: { chatId },
++  }, tabId);
++});
++
++addActionHandler('closeTrustedChannelModal', (global, actions, payload): ActionReturnType => {
++  const { tabId = getCurrentTabId() } = payload || {};
++
++  return updateTabState(global, {
++    trustedChannelModal: undefined,
++  }, tabId);
++});
++
+ addActionHandler('openAboutAdsModal', (global, actions, payload): ActionReturnType => {
+   const {
+     randomId, isNews, additionalInfo, canReport, sponsorInfo, tabId = getCurrentTabId(),
+diff --git a/src/global/types/actions.ts b/src/global/types/actions.ts
+index b3e9be2..e1a7866 100644
+--- a/src/global/types/actions.ts
++++ b/src/global/types/actions.ts
+@@ -850,6 +850,10 @@ export interface ActionPayloads {
+     randomId: string;
+     option?: string;
+   } & WithTabId;
++  openTrustedChannelModal: {
++    chatId: string;
++  } & WithTabId;
++  closeTrustedChannelModal: WithTabId | undefined;
+   openAboutAdsModal: {
+     randomId: string;
+     isNews?: boolean;
+diff --git a/src/global/types/tabState.ts b/src/global/types/tabState.ts
+index 74714c8..c8f8212 100644
+--- a/src/global/types/tabState.ts
++++ b/src/global/types/tabState.ts
+@@ -373,6 +373,10 @@ export type TabState = {
+     messageId: number;
+   };
+ 
++  trustedChannelModal?: {
++    chatId: string;
++  };
++
+   aboutAdsModal?: {
+     randomId: string;
+     // News ads explain the ad platform instead of the channel's revenue sharing
+diff --git a/src/types/language.d.ts b/src/types/language.d.ts
+index 003a59a..fba3026 100644
+--- a/src/types/language.d.ts
++++ b/src/types/language.d.ts
+@@ -3939,6 +3939,20 @@ export interface LangPair {
+   'AdsInfoNewsLaunchTitle': undefined;
+   'AdsInfoNewsLaunchText': undefined;
+   'AdsInfoNewsLaunchButton': undefined;
++  'TrustedChannelTitle': undefined;
++  'TrustedChannelRowSubtitle': undefined;
++  'TrustedCheckChannelAgeTitle': undefined;
++  'TrustedCheckChannelAgeText': undefined;
++  'TrustedCheckOriginalContentTitle': undefined;
++  'TrustedCheckOriginalContentText': undefined;
++  'TrustedCheckNoGamblingTitle': undefined;
++  'TrustedCheckNoGamblingText': undefined;
++  'TrustedCheckRealSubscribersTitle': undefined;
++  'TrustedCheckRealSubscribersText': undefined;
++  'TrustedCheckSameOwnerTitle': undefined;
++  'TrustedCheckSameOwnerText': undefined;
++  'TrustedChannelRevokeNote': undefined;
++  'TrustedChannelReport': undefined;
+ }
+ 
+ export interface LangPairWithVariables<V = LangVariable> {
+@@ -6672,6 +6686,15 @@ export interface LangPairWithVariables<V = LangVariable> {
+   'AdsInfoNewsPrivateText': {
+     'link': V;
+   };
++  'TrustedChannelDescription': {
++    'channel': V;
++  };
++  'TrustedChannelCheckDate': {
++    'date': V;
++  };
++  'TrustedChannelReportText': {
++    'channel': V;
++  };
+ }
+ 
+ export interface LangPairPlural {
+@@ -8007,7 +8030,9 @@ export interface LangKeyGroups {
+       | 'DiscussionUnlinkGroupAlert'
+       | 'ActionStarGiftUpgradedChannelYou'
+       | 'ActionStarGiftTransferredChannelYou'
+-      | 'ActionStarGiftTransferredUnknownChannel';
++      | 'ActionStarGiftTransferredUnknownChannel'
++      | 'TrustedChannelDescription'
++      | 'TrustedChannelReportText';
+     variables: 'channel';
+   };
+   'countries': {
+@@ -8088,7 +8113,8 @@ export interface LangKeyGroups {
+       | 'StarsSubscriptionExpiredInfo'
+       | 'StarsSubscriptionExpires'
+       | 'StarsSubscriptionRefulfillInfo'
+-      | 'StarsSubscriptionRenews';
++      | 'StarsSubscriptionRenews'
++      | 'TrustedChannelCheckDate';
+     variables: 'date';
+   };
+   'amount': {

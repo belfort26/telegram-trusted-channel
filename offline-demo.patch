@@ -1,0 +1,206 @@
+diff --git a/src/api/gramjs/worker/connector.ts b/src/api/gramjs/worker/connector.ts
+index 9649e27..cd82832 100644
+--- a/src/api/gramjs/worker/connector.ts
++++ b/src/api/gramjs/worker/connector.ts
+@@ -1,3 +1,4 @@
++import { callDemoApi } from '../../../demoFixtures';
+ import type { Api } from '../../../lib/gramjs';
+ import type { TypedBroadcastChannel } from '../../../util/browser/multitab';
+ import type { ApiError, ApiInitialArgs, ApiOnProgress, ApiUpdate, OnApiUpdate } from '../../types';
+@@ -111,6 +112,10 @@ export function prepareApiWorker() {
+ }
+ 
+ export function initApi(onUpdate: OnApiUpdate, initialArgs: ApiInitialArgs) {
++  if (import.meta.env.VITE_DEMO) {
++    onUpdate({ '@type': 'updateConnectionState', connectionState: 'connectionStateReady' });
++    return Promise.resolve();
++  }
+   if (!isMasterTab) {
+     initApiOnMasterTab(initialArgs);
+     return Promise.resolve();
+@@ -282,6 +287,9 @@ export function callApiLocal<T extends keyof Methods>(
+ }
+ 
+ export function callApi<T extends keyof Methods>(fnName: T, ...args: MethodArgs<T>): EnsurePromise<MethodResponse<T>> {
++  if (import.meta.env.VITE_DEMO) {
++    return Promise.resolve(callDemoApi(fnName)) as EnsurePromise<MethodResponse<T>>;
++  }
+   if (!isInited && isMasterTab) {
+     if (NO_QUEUE_BEFORE_INIT.has(fnName)) {
+       return Promise.resolve(undefined) as EnsurePromise<MethodResponse<T>>;
+diff --git a/src/demoFixtures.ts b/src/demoFixtures.ts
+new file mode 100644
+index 0000000..f8c00eb
+--- /dev/null
++++ b/src/demoFixtures.ts
+@@ -0,0 +1,150 @@
++import type { ApiChat, ApiChatFullInfo, ApiMessage, ApiUser } from './api/types';
++import type { GlobalState } from './global/types';
++
++import { updatePeerColors } from './util/theme';
++import { getGlobal, setGlobal } from './global';
++
++const HOUR = 3600;
++const now = () => Math.floor(Date.now() / 1000);
++const ME = '1000';
++
++type DemoChannel = {
++  id: string; title: string; username: string; members: number; about: string; isTrusted?: true; hours: number;
++  posts: string[];
++};
++
++const CHANNELS: DemoChannel[] = [{
++  id: '-1001000000001',
++  title: 'Crypto Notes',
++  username: 'crypto_notes_demo',
++  members: 12480,
++  about: 'Daily notes on the crypto market, written by one author.',
++  isTrusted: true,
++  hours: 0.2,
++  posts: [
++    'Three things I check before reading any whitepaper: who signs it, when the team tokens unlock, and whether the code is public.',
++    'Fees were calm this week. I moved my test wallet twice and wrote down every step, the full log is below.',
++    'How to read a token unlock schedule before you buy. Start with the date, then look at who receives the tokens.',
++  ],
++}, {
++  id: '-1001000000002',
++  title: 'Moon Signals 100x',
++  username: 'moon_signals_demo',
++  members: 48210,
++  about: 'Signals every hour.',
++  hours: 1,
++  posts: ['New signal is out! Join our casino partner for a bonus.'],
++}, {
++  id: '-1001000000003',
++  title: 'City Photo Walks',
++  username: 'photo_walks_demo',
++  members: 5310,
++  about: 'One walk, ten photos, every Sunday.',
++  isTrusted: true,
++  hours: 3,
++  posts: ['Sunday route: the old harbour at sunrise.'],
++}, {
++  id: '-1001000000004',
++  title: 'Weekend Recipes',
++  username: 'weekend_recipes_demo',
++  members: 9040,
++  about: 'Simple food for two days off.',
++  hours: 6,
++  posts: ['Baked apples with oats, 25 minutes from start to finish.'],
++}];
++
++export function applyDemoState() {
++  const global = getGlobal();
++  const byId: Record<string, ApiChat> = {};
++  const fullInfoById: Record<string, ApiChatFullInfo> = {};
++  const byChatId: GlobalState['messages']['byChatId'] = {};
++  const lastMessageIds: Record<string, number> = {};
++
++  CHANNELS.forEach((c, index) => {
++    byId[c.id] = {
++      id: c.id,
++      type: 'chatTypeChannel',
++      title: c.title,
++      accessHash: '1',
++      membersCount: c.members,
++      usernames: [{ username: c.username, isActive: true }],
++      hasUsername: true,
++      isTrusted: c.isTrusted,
++      isListed: true,
++      isNotJoined: undefined,
++      color: { type: 'regular', color: index + 2 },
++      creationDate: now() - 500 * 24 * HOUR,
++    };
++    fullInfoById[c.id] = {
++      about: c.about,
++      trustedInfo: c.isTrusted && {
++        checkDate: 1797076800,
++        passedChecks: ['channelAge', 'originalContent', 'noGambling', 'realSubscribers', 'sameOwner'],
++      },
++    };
++    const messages: Record<number, ApiMessage> = {};
++    const ids = c.posts.map((text, i) => {
++      const id = i + 10;
++      messages[id] = {
++        id,
++        chatId: c.id,
++        senderId: c.id,
++        content: { text: { text } },
++        date: now() - Math.floor(c.hours * HOUR) - (c.posts.length - 1 - i) * 40 * 60,
++        isOutgoing: false,
++        viewsCount: 3100 + i * 412,
++      };
++      return id;
++    });
++    const last = ids[ids.length - 1];
++    lastMessageIds[c.id] = last;
++    byChatId[c.id] = {
++      byId: messages,
++      ephemeralById: {},
++      anchoredById: {},
++      summaryById: {},
++      threadsById: {
++        [-1]: {
++          localState: {
++            listedIds: ids, lastViewportIds: ids, firstMessageId: ids[0],
++          },
++          threadInfo: {
++            isCommentsInfo: false, chatId: c.id, threadId: -1, lastMessageId: last,
++          },
++          readState: { unreadCount: 0, lastReadInboxMessageId: last, lastReadOutboxMessageId: last },
++        },
++      },
++    };
++  });
++
++  const me = {
++    id: ME, isSelf: true, type: 'userTypeRegular', firstName: 'Demo', isMin: false, phoneNumber: '',
++  } satisfies ApiUser;
++  const ids = CHANNELS.map(({ id }) => id);
++
++  updatePeerColors({});
++
++  setGlobal({
++    ...global,
++    auth: { ...global.auth, state: 'authorizationStateReady' },
++    connectionState: 'connectionStateReady',
++    isSynced: true,
++    currentUserId: ME,
++    users: { ...global.users, byId: { [ME]: me } },
++    chats: {
++      ...global.chats,
++      byId,
++      fullInfoById,
++      listIds: { active: ids, archived: [] },
++      isFullyLoaded: { active: true, archived: true },
++      totalCount: { all: ids.length, archived: 0 },
++      lastMessageIds: { all: lastMessageIds },
++    },
++    messages: { ...global.messages, byChatId },
++    chatFolders: { ...global.chatFolders, orderedIds: [0] },
++  });
++}
++
++export function callDemoApi(fnName: string) {
++  return fnName === 'reportPeer' ? true : undefined;
++}
+diff --git a/src/index.tsx b/src/index.tsx
+index f6e6a7f..52ac95e 100644
+--- a/src/index.tsx
++++ b/src/index.tsx
+@@ -4,6 +4,7 @@ import { webLoginHandoffPromise } from './util/webLoginHandoff';
+ import './util/handleError';
+ import './util/setupServiceWorker';
+ import './global/init';
++import { applyDemoState } from './demoFixtures';
+ 
+ import TeactDOM from './lib/teact/teact-dom';
+ import {
+@@ -76,6 +77,7 @@ async function init() {
+ 
+   void loadFallbackPack();
+   await initGlobal();
++  if (import.meta.env.VITE_DEMO) applyDemoState();
+   getActions().init();
+ 
+   initAutolock();
